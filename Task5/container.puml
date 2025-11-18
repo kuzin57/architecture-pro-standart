@@ -1,0 +1,116 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+LAYOUT_WITH_LEGEND()
+
+title Диаграмма контейнеров системы
+
+Person(user, "Пользователь", "Клиент банка")
+Person(call_center_employee, "Сотрудник кол-центра", "Сотрудник кол-центра")
+Person(backoffice_employee, "Сотрудник бэкофиса", "Сотрудник бэкофиса")
+Person(credit_employee, "Сотрудник отдела кредитования", "Сотрудник отдела кредитования")
+
+System_Ext(credit_bureau, "Бюро кредитных историй", "Внешняя система")
+System_Ext(telecom, "Телеком-оператор", "Внешняя система для отправки SMS")
+System_Ext(partner_call_center, "Партнерский кол-центр", "Внешняя система партнерского кол-центра, получающая email-сообщения с файлами")
+
+System_Boundary(banking_system, "Банковская система") {
+    Container(web_site, "Сайт банка", "PHP + React.js", "Backend-for-frontend приложение для работы с депозитами и кредитами")
+    Container(internet_bank, "Интернет-банк", "ASP.NET MVC 4.5, .NET Framework 4.5", "Клиент-серверная система для работы клиентов с банковскими услугами")
+    Container(api_gateway, "API Gateway", "Java", "Единая точка входа для всех запросов к микросервисам от клиентских приложений")
+    ContainerDb(redis, "Redis", "Redis", "Кэш для API Gateway")
+    Container(user_service, "Микросервис пользователей", "Java", "Хранит пользователей (данные в зашифрованном виде), их заявки на кредит или депозит, а также данные о депозитах и кредитах пользователей")
+    ContainerDb(user_service_db, "База данных микросервиса пользователей", "Oracle", "Хранит пользователей, их заявки, депозиты и кредиты")
+    Container(notification_service, "Система Digital-оповещений", "Java", "Отправляет уведомления клиентам через телеком-оператора")
+    Container(call_center_system, "Система кол-центра", "Java Spring Boot", "Система для работы сотрудников кол-центра с авторизацией и управлением пользователями")
+    ContainerDb(call_center_db, "База данных системы кол-центра", "PostgreSQL", "Хранит данные системы кол-центра")
+    Container(abs_replica, "Микросервис abs-replica", "Java", "Сервис-реплика системы АБС для оптимизации чтения данных")
+    ContainerDb(abs_replica_db, "База данных abs-replica", "Oracle", "Реплика базы данных АБС")
+    Container(credit_replica, "Микросервис credit-replica", "Java", "Реплика кредитного конвейера, кэширует данные бюро кредитных историй, оптимизирован под чтение")
+    ContainerDb(credit_replica_db, "База данных credit-replica", "Oracle", "Реплика данных кредитного конвейера, оптимизирована под чтение")
+    Container(credit_scoring, "Система кредитного скоринга", "Python, Flask", "Определяет рейтинг клиента для выдачи кредита, использует внутренний сервис машинного обучения")
+    ContainerDb(credit_scoring_db, "База данных системы скоринга", "PostgreSQL", "Хранит данные для скоринга")
+    Container(email_service, "Микросервис отправки email", "Java", "Читает сообщения из Kafka, получает файлы из S3 по ID и отправляет email с вложениями сотрудникам партнерского кол-центра")
+    ContainerDb(s3, "S3", "Amazon S3", "Хранилище файлов Excel с общими ставками по депозитам и кредитным условиям")
+    Container(kafka, "Apache Kafka", "Kafka", "Общая шина данных для асинхронной обработки заявок")
+}
+
+System_Boundary(abs_system, "АБС") {
+    Container(abs_client, "Клиент АБС", "Delphi", "Десктопный клиент для работы сотрудников бэкофиса")
+    ContainerDb(abs_db, "База данных АБС", "Oracle, PL-SQL", "Хранит условия депозитов и другую банковскую информацию, основная логика реализована процедурами на PL-SQL")
+}
+
+System_Boundary(credit_system_boundary, "Система кредитования") {
+    Container(credit_pipeline, "Кредитный конвейер", "Camunda BPM, Java", "Система для обработки заявок на кредит, коробочное решение на базе BPM-системы Camunda")
+    ContainerDb(credit_pipeline_db, "База данных кредитного конвейера", "Oracle", "Хранит данные кредитного конвейера и бизнес-процессы Camunda")
+}
+
+' Взаимодействия пользователей с системами
+Rel(user, web_site, "Использует", "HTTPS")
+Rel(user, internet_bank, "Использует", "HTTPS")
+Rel(call_center_employee, call_center_system, "Использует", "HTTPS")
+Rel(backoffice_employee, abs_client, "Использует", "Desktop")
+Rel(credit_employee, credit_pipeline, "Использует", "HTTPS")
+
+' Взаимодействия между контейнерами
+Rel(web_site, api_gateway, "Отправляет запросы к микросервисам", "REST API")
+Rel(internet_bank, api_gateway, "Отправляет запросы к микросервисам", "REST API")
+Rel(api_gateway, redis, "Использует кэш для оптимизации запросов", "Redis Protocol")
+Rel(api_gateway, user_service, "Маршрутизирует запросы к микросервису пользователей", "REST API")
+Rel(api_gateway, abs_replica, "Маршрутизирует запросы к микросервису abs-replica", "REST API")
+Rel(api_gateway, credit_replica, "Маршрутизирует запросы к микросервису credit-replica", "REST API")
+Rel(call_center_system, user_service, "Просматривает заявки, изменяет данные заявок, создает заявки", "REST API")
+Rel(call_center_system, call_center_db, "Читает и записывает данные", "SQL")
+Rel(call_center_system, abs_replica, "Уточняет информацию о депозитах и условиях при разговоре с клиентом", "REST API")
+Rel(call_center_system, credit_replica, "Уточняет информацию о кредитных условиях при разговоре с клиентом", "REST API")
+Rel(user_service, user_service_db, "Читает и записывает данные пользователей, заявок, депозитов и кредитов", "SQL")
+Rel(abs_replica, abs_replica_db, "Читает данные", "SQL")
+Rel(credit_replica, credit_replica_db, "Читает данные", "SQL")
+Rel(credit_scoring, credit_scoring_db, "Читает и записывает данные", "SQL")
+Rel(credit_pipeline, credit_pipeline_db, "Читает и записывает данные", "SQL")
+
+' Взаимодействия через Kafka (для балансировки нагрузки)
+Rel(user_service, kafka, "Отправляет сообщения о создании/обновлении заявок в топик", "Kafka Producer")
+Rel(user_service, kafka, "Читает сообщения из топика для балансировки нагрузки", "Kafka Consumer")
+Rel(user_service, abs_db, "Отправляет заявки на депозиты после чтения из Kafka", "REST API")
+Rel(user_service, credit_pipeline, "Отправляет заявки на кредиты после чтения из Kafka", "REST API")
+Rel(kafka, user_service, "Читает обновления по заявкам из АБС и кредитного конвейера", "Kafka Consumer")
+Rel(user_service, kafka, "Отправляет сообщения для оповещений после получения обновлений по заявкам", "Kafka Producer")
+
+' Взаимодействия с АБС через Kafka (репликация данных и обновления по заявкам)
+Rel(abs_db, kafka, "Отправляет обновления данных в топик", "Kafka Producer")
+Rel(abs_db, kafka, "Отправляет обновления по депозитным заявкам в топик", "Kafka Producer")
+Rel(abs_db, kafka, "Отправляет данные о депозитах пользователей в топик", "Kafka Producer")
+Rel(kafka, abs_replica, "Читает обновления из топика АБС", "Kafka Consumer")
+Rel(kafka, user_service, "Читает данные о депозитах пользователей из топика АБС", "Kafka Consumer")
+Rel(abs_replica, abs_replica_db, "Обновляет данные в реплике", "SQL")
+Rel(abs_client, abs_db, "Работает с данными", "Database")
+
+' Взаимодействия с системой кредитования через Kafka (репликация данных и обновления по заявкам)
+Rel(credit_pipeline, kafka, "Отправляет обновления данных в топик", "Kafka Producer")
+Rel(credit_pipeline, kafka, "Отправляет обновления по кредитным заявкам в топик", "Kafka Producer")
+Rel(credit_pipeline, kafka, "Отправляет данные о кредитах пользователей в топик", "Kafka Producer")
+Rel(kafka, credit_replica, "Читает обновления из топика кредитного конвейера", "Kafka Consumer")
+Rel(kafka, user_service, "Читает данные о кредитах пользователей из топика кредитного конвейера", "Kafka Consumer")
+Rel(credit_replica, credit_replica_db, "Обновляет данные в реплике", "SQL")
+Rel(user_service, credit_replica, "Получает данные о кредитных предложениях", "REST API")
+Rel(credit_pipeline, credit_scoring, "Запрашивает скоринг клиента", "REST API")
+Rel(credit_scoring, abs_db, "Получает данные клиента", "REST API")
+Rel(credit_scoring, credit_bureau, "Запрашивает кредитную историю", "REST API")
+Rel(credit_replica, credit_bureau, "Кэширует данные бюро кредитных историй", "REST API")
+
+' Взаимодействия с системой оповещений через Kafka
+Rel(kafka, notification_service, "Читает сообщения для оповещений из топика", "Kafka Consumer")
+Rel(notification_service, telecom, "Отправляет SMS", "REST API")
+
+' Взаимодействия для отправки файлов в партнерский кол-центр
+Rel(abs_replica, s3, "Ежедневно по крону загружает Excel файл с общими ставками по депозитам", "S3 API")
+Rel(credit_replica, s3, "Ежедневно по крону загружает Excel файл с кредитными условиями", "S3 API")
+Rel(abs_replica, kafka, "Отправляет сообщение с ID загруженного файла в топик", "Kafka Producer")
+Rel(credit_replica, kafka, "Отправляет сообщение с ID загруженного файла в топик", "Kafka Producer")
+Rel(kafka, email_service, "Читает сообщения с ID файлов из топика", "Kafka Consumer")
+Rel(email_service, s3, "Получает файлы по ID из сообщений Kafka", "S3 API")
+Rel(email_service, partner_call_center, "Отправляет email с вложениями (Excel файлами) всем сотрудникам партнерского кол-центра", "SMTP/API")
+
+@enduml
+
